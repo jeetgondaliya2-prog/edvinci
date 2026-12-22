@@ -1,5 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { createManualReceipt } from "@/lib/receipts/pipeline";
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const receipt = await createManualReceipt(body);
+    return NextResponse.json({ receipt }, { status: 201 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to create expense." },
+      { status: 400 }
+    );
+  }
+}
 
 export async function GET(req: NextRequest) {
   try {

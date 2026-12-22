@@ -58,6 +58,32 @@ export default function TeamSplittingPage() {
       ? activeReceipt?.reporting_currency || reportingCurrency
       : activeReceipt?.original_currency || reportingCurrency;
 
+  const populateCustomFromExistingOrEqual = (
+    recId: string,
+    total: number,
+    memberIds: string[]
+  ) => {
+    const existing = splits.find((s) => s.receipt_id === recId);
+    const nextMap: Record<string, string> = {};
+    if (existing) {
+      for (const sh of existing.shares) {
+        nextMap[sh.member_id] = String(sh.amount);
+      }
+    } else if (memberIds.length > 0 && total > 0) {
+      const equalShare = (total / memberIds.length).toFixed(2);
+      for (const id of memberIds) {
+        nextMap[id] = equalShare;
+      }
+    }
+    setCustomAmounts(nextMap);
+  };
+
+  const deleteSplit = async (receiptId: string) => {
+    await fetch(`/api/splits/${receiptId}`, { method: "DELETE" });
+    await refreshWorkspace();
+    notify("Removed expense split.", "info");
+  };
+
   const customSum = selectedMemberIds.reduce(
     (sum, id) => sum + (Number(customAmounts[id]) || 0),
     0
@@ -274,7 +300,20 @@ export default function TeamSplittingPage() {
                       <Select
                         className="w-full"
                         value={effectiveReceiptId}
-                        onChange={(e) => setSelectedReceiptId(e.target.value)}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setSelectedReceiptId(nextId);
+                          const nextRec = receipts.find((r) => r.id === nextId);
+                          const nextTot =
+                            nextRec?.converted_amount ?? nextRec?.original_amount ?? 0;
+                          if (splitMode === "custom") {
+                            populateCustomFromExistingOrEqual(
+                              nextId,
+                              nextTot,
+                              selectedMemberIds
+                            );
+                          }
+                        }}
                       >
                         {receipts.map((r) => (
                           <option key={r.id} value={r.id}>
@@ -313,9 +352,17 @@ export default function TeamSplittingPage() {
                       <Select
                         className="w-full"
                         value={splitMode}
-                        onChange={(e) =>
-                          setSplitMode(e.target.value as "equal" | "custom")
-                        }
+                        onChange={(e) => {
+                          const nextMode = e.target.value as "equal" | "custom";
+                          setSplitMode(nextMode);
+                          if (nextMode === "custom" && activeReceipt) {
+                            populateCustomFromExistingOrEqual(
+                              activeReceipt.id,
+                              activeTotal,
+                              selectedMemberIds
+                            );
+                          }
+                        }}
                       >
                         <option value="equal">Equal Split (Exact Remainder)</option>
                         <option value="custom">Custom Amounts</option>
@@ -408,12 +455,43 @@ export default function TeamSplittingPage() {
           {/* Who Owes Whom Settlements */}
           <Card>
             <CardHeader>
-              <CardTitle>Settlement Summary (Who Owes Whom)</CardTitle>
+              <CardTitle>Member Balances &amp; Settlements</CardTitle>
               <Badge tone="sky">
                 {settlements.transfers.length} pending transfer(s)
               </Badge>
             </CardHeader>
             <CardContent className="space-y-4">
+              {settlements.balances.length > 0 ? (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  {settlements.balances.map((b) => (
+                    <div
+                      key={b.member_id}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-xs"
+                    >
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        {b.name}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                        <span>Paid: {formatMoney(b.total_paid, reportingCurrency)}</span>
+                        <span>Owed: {formatMoney(b.total_owed, reportingCurrency)}</span>
+                      </div>
+                      <div
+                        className={`mt-1.5 font-mono text-xs font-semibold tabular-nums ${
+                          b.net_balance > 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : b.net_balance < 0
+                            ? "text-amber-600 dark:text-amber-400"
+                            : "text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        Net: {b.net_balance > 0 ? "+" : ""}
+                        {formatMoney(b.net_balance, reportingCurrency)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
               {settlements.transfers.length === 0 ? (
                 <p className="text-xs text-emerald-400">
                   All assigned splits are settled. No outstanding transfers.
@@ -463,10 +541,20 @@ export default function TeamSplittingPage() {
                           >
                             {rec?.merchant_name || s.receipt_id.slice(0, 8)}
                           </Link>
-                          <span className="font-mono font-semibold tabular-nums">
-                            {formatMoney(s.total_amount, s.currency)} · Paid by{" "}
-                            {payer?.name || "Unknown"}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-semibold tabular-nums">
+                              {formatMoney(s.total_amount, s.currency)} · Paid by{" "}
+                              {payer?.name || "Unknown"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => deleteSplit(s.receipt_id)}
+                              className="rounded p-1 text-[var(--text-muted)] hover:text-rose-500 cursor-pointer"
+                              aria-label="Remove split"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
                         <div className="mt-2 flex flex-wrap gap-1.5">
                           {s.shares.map((sh) => (

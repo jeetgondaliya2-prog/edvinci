@@ -6,7 +6,10 @@ import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Copy,
+  FileText,
   History,
   Plus,
   RefreshCw,
@@ -14,6 +17,7 @@ import {
   Save,
   ShieldCheck,
   Trash2,
+  Users,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -53,7 +57,7 @@ interface EditableLineItem {
 export default function ReceiptDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { refreshWorkspace, syncPendingFx, notify } = useWorkspace();
+  const { data, refreshWorkspace, syncPendingFx, notify } = useWorkspace();
 
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -61,6 +65,17 @@ export default function ReceiptDetailPage() {
   const [duplicateOf, setDuplicateOf] = useState<Receipt | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+
+  const receiptIdx = (data?.receipts ?? []).findIndex((r) => r.id === params.id);
+  const prevReceiptId =
+    receiptIdx > 0 ? data?.receipts[receiptIdx - 1]?.id ?? null : null;
+  const nextReceiptId =
+    receiptIdx >= 0 && receiptIdx < (data?.receipts.length ?? 0) - 1
+      ? data?.receipts[receiptIdx + 1]?.id ?? null
+      : null;
+  const attachedSplit = (data?.expense_splits ?? []).find(
+    (s) => s.receipt_id === params.id
+  );
 
   // Preview state
   const [zoom, setZoom] = useState(1);
@@ -210,7 +225,17 @@ export default function ReceiptDetailPage() {
       setViolations(json.violations || []);
       hydrateForm(json.receipt);
       await refreshWorkspace();
-      notify("Receipt updated & totals recalculated.", "success");
+      if (
+        extraPatch.verification_status === "verified" &&
+        json.receipt.verification_status !== "verified"
+      ) {
+        notify(
+          "Saved edits, but critical blockers (missing fields or unresolved duplicate) still prevent final verification.",
+          "info"
+        );
+      } else {
+        notify("Receipt updated & totals recalculated.", "success");
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : "Save failed.", "error");
     } finally {
@@ -282,6 +307,7 @@ export default function ReceiptDetailPage() {
   }
 
   const isPdf = receipt.file_mime_type === "application/pdf";
+  const isManual = receipt.file_path === "manual:none";
   const fileSrc = `/api/receipts/${receipt.id}/file`;
   const unresolvedWarnings = receipt.warnings.filter((w) => !w.resolved);
 
@@ -289,13 +315,33 @@ export default function ReceiptDetailPage() {
     <div className="space-y-5">
       {/* Header Bar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <Link href="/inbox">
             <Button variant="secondary" size="sm">
               <ArrowLeft className="h-3.5 w-3.5" />
               Inbox
             </Button>
           </Link>
+          {prevReceiptId || nextReceiptId ? (
+            <div className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+              <button
+                disabled={!prevReceiptId}
+                onClick={() => prevReceiptId && router.push(`/receipts/${prevReceiptId}`)}
+                className="p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
+                aria-label="Previous receipt"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                disabled={!nextReceiptId}
+                onClick={() => nextReceiptId && router.push(`/receipts/${nextReceiptId}`)}
+                className="border-l border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
+                aria-label="Next receipt"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : null}
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-base font-semibold text-[var(--text-primary)]">
@@ -308,6 +354,14 @@ export default function ReceiptDetailPage() {
                 confidence={receipt.duplicate_confidence}
               />
               {receipt.is_demo ? <Badge tone="indigo">Demo Fixture</Badge> : null}
+              {attachedSplit ? (
+                <Link href="/team">
+                  <Badge tone="sky">
+                    <Users className="h-3 w-3" />
+                    Split ({attachedSplit.shares.length})
+                  </Badge>
+                </Link>
+              ) : null}
             </div>
             <p className="text-[11px] text-[var(--text-muted)]">
               ID: {receipt.id} · File: {receipt.file_name} · Quality:{" "}
@@ -317,15 +371,17 @@ export default function ReceiptDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={saving}
-            onClick={handleReprocess}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Re-run Groq AI
-          </Button>
+          {!isManual ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={saving}
+              onClick={handleReprocess}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Re-run Groq AI
+            </Button>
+          ) : null}
           <Button
             variant="secondary"
             size="sm"
@@ -339,7 +395,12 @@ export default function ReceiptDetailPage() {
             variant="primary"
             size="sm"
             disabled={saving}
-            onClick={() => submitPatch({ verification_status: "verified" })}
+            onClick={() =>
+              submitPatch({
+                verification_status: "verified",
+                resolve_review_warnings: true,
+              })
+            }
           >
             <ShieldCheck className="h-3.5 w-3.5" />
             Save & Verify
@@ -361,66 +422,82 @@ export default function ReceiptDetailPage() {
         <div className="space-y-4 lg:col-span-5">
           <Card className="overflow-hidden">
             <CardHeader>
-              <CardTitle>Original Receipt Preview</CardTitle>
-              <div className="flex items-center gap-1">
-                {!isPdf ? (
-                  <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setZoom((z) => Math.max(0.5, z - 0.2))}
-                      aria-label="Zoom out"
-                    >
-                      <ZoomOut className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setZoom((z) => Math.min(2.4, z + 0.2))}
-                      aria-label="Zoom in"
-                    >
-                      <ZoomIn className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setRotation((r) => (r + 90) % 360)}
-                      aria-label="Rotate"
-                    >
-                      <RotateCw className="h-3.5 w-3.5" />
-                    </Button>
-                  </>
-                ) : null}
-                <a
-                  href={fileSrc}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-[11px] font-medium text-[var(--accent-text)] hover:underline px-2"
-                >
-                  Open Raw
-                </a>
-              </div>
+              <CardTitle>
+                {isManual ? "Manual Expense Voucher" : "Original Receipt Preview"}
+              </CardTitle>
+              {!isManual ? (
+                <div className="flex items-center gap-1">
+                  {!isPdf ? (
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setZoom((z) => Math.max(0.5, z - 0.2))}
+                        aria-label="Zoom out"
+                      >
+                        <ZoomOut className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setZoom((z) => Math.min(2.4, z + 0.2))}
+                        aria-label="Zoom in"
+                      >
+                        <ZoomIn className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setRotation((r) => (r + 90) % 360)}
+                        aria-label="Rotate"
+                      >
+                        <RotateCw className="h-3.5 w-3.5" />
+                      </Button>
+                    </>
+                  ) : null}
+                  <a
+                    href={fileSrc}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] font-medium text-[var(--accent-text)] hover:underline px-2"
+                  >
+                    Open Raw
+                  </a>
+                </div>
+              ) : null}
             </CardHeader>
-            <div className="flex min-h-[420px] max-h-[680px] items-center justify-center overflow-auto bg-black/40 p-4">
-              {isPdf ? (
-                <iframe
-                  src={fileSrc}
-                  title={receipt.file_name}
-                  className="h-[600px] w-full rounded-lg border border-[var(--border-subtle)] bg-white"
-                />
-              ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={fileSrc}
-                  alt={receipt.file_name}
-                  style={{
-                    transform: `scale(${zoom}) rotate(${rotation}deg)`,
-                    transformOrigin: "center center",
-                  }}
-                  className="max-w-full rounded-lg shadow-md transition-transform duration-150"
-                />
-              )}
-            </div>
+            {isManual ? (
+              <div className="flex min-h-[280px] flex-col items-center justify-center bg-[var(--bg-elevated)] p-6 text-center">
+                <FileText className="mb-2.5 h-8 w-8 text-[var(--text-muted)]" />
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  Manual Expense Entry
+                </div>
+                <p className="mt-1 max-w-xs text-[11px] text-[var(--text-secondary)]">
+                  Recorded directly in the Expenses Ledger without an uploaded image or PDF scan. You can edit amounts, historical FX, or line items on the right.
+                </p>
+              </div>
+            ) : (
+              <div className="flex min-h-[420px] max-h-[680px] items-center justify-center overflow-auto bg-black/40 p-4">
+                {isPdf ? (
+                  <iframe
+                    src={fileSrc}
+                    title={receipt.file_name}
+                    className="h-[600px] w-full rounded-lg border border-[var(--border-subtle)] bg-white"
+                  />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={fileSrc}
+                    alt={receipt.file_name}
+                    style={{
+                      transform: `scale(${zoom}) rotate(${rotation}deg)`,
+                      transformOrigin: "center center",
+                    }}
+                    className="max-w-full rounded-lg shadow-md transition-transform duration-150"
+                  />
+                )}
+              </div>
+            )}
           </Card>
 
           {/* Transparent Confidence Breakdown */}

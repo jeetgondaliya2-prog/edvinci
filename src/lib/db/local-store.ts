@@ -36,7 +36,7 @@ function defaultDbState(): AppDatabaseState {
     exchange_rates: [],
     policies: [
       {
-        id: "pol-meal-default",
+        id: "00000000-0000-4000-8000-000000000101",
         name: "Meals & Dining Cap",
         description: "Maximum per-receipt meal expense limit before policy escalation.",
         policy_type: "category_limit",
@@ -48,7 +48,7 @@ function defaultDbState(): AppDatabaseState {
         updated_at: now,
       },
       {
-        id: "pol-hotel-default",
+        id: "00000000-0000-4000-8000-000000000102",
         name: "Accommodation Cap",
         description: "Maximum per-receipt hotel stay limit.",
         policy_type: "category_limit",
@@ -60,7 +60,7 @@ function defaultDbState(): AppDatabaseState {
         updated_at: now,
       },
       {
-        id: "pol-travel-default",
+        id: "00000000-0000-4000-8000-000000000103",
         name: "Travel & Transport Cap",
         description: "Maximum single travel booking before manager approval.",
         policy_type: "category_limit",
@@ -75,16 +75,16 @@ function defaultDbState(): AppDatabaseState {
     policy_violations: [],
     team_members: [
       {
-        id: "mem-1",
+        id: "00000000-0000-4000-8000-000000000201",
         name: "Aarav Mehta",
         email: "aarav@receiptiq.dev",
         role: "Engineering Lead",
         department: "Product",
-        avatar_color: "#6366F1",
+        avatar_color: "#2563EB",
         created_at: now,
       },
       {
-        id: "mem-2",
+        id: "00000000-0000-4000-8000-000000000202",
         name: "Maya Lin",
         email: "maya@receiptiq.dev",
         role: "Operations",
@@ -93,7 +93,7 @@ function defaultDbState(): AppDatabaseState {
         created_at: now,
       },
       {
-        id: "mem-3",
+        id: "00000000-0000-4000-8000-000000000203",
         name: "Elena Rostova",
         email: "elena@receiptiq.dev",
         role: "Design Lead",

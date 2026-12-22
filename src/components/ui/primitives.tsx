@@ -17,7 +17,7 @@ export function Card({
   return (
     <div
       className={cn(
-        "rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-sm transition-colors",
+        "rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-colors",
         className
       )}
       {...props}
@@ -56,7 +56,7 @@ export function CardTitle({
   return (
     <h3
       className={cn(
-        "text-sm font-semibold tracking-tight text-[var(--text-primary)]",
+        "text-[13px] font-semibold tracking-tight text-[var(--text-primary)]",
         className
       )}
     >
@@ -89,7 +89,7 @@ export function Button({
 }: ButtonProps) {
   const variants: Record<NonNullable<ButtonProps["variant"]>, string> = {
     primary:
-      "bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] shadow-sm border border-transparent",
+      "bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] border border-transparent shadow-xs",
     secondary:
       "bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] border border-[var(--border-subtle)]",
     outline:
@@ -97,10 +97,10 @@ export function Button({
     ghost:
       "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] border border-transparent",
     danger:
-      "bg-rose-600/90 text-white hover:bg-rose-600 border border-transparent",
+      "bg-rose-600 text-white hover:bg-rose-700 border border-transparent",
   };
   const sizes: Record<NonNullable<ButtonProps["size"]>, string> = {
-    sm: "h-8 px-3 text-xs rounded-lg gap-1.5",
+    sm: "h-8 px-2.5 text-xs rounded-lg gap-1.5",
     md: "h-9 px-3.5 text-xs font-medium rounded-lg gap-2",
     lg: "h-10 px-4 text-sm font-medium rounded-lg gap-2",
   };
@@ -108,7 +108,7 @@ export function Button({
   return (
     <button
       className={cn(
-        "inline-flex items-center justify-center font-medium transition-all disabled:opacity-50 disabled:pointer-events-none cursor-pointer",
+        "inline-flex items-center justify-center font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer whitespace-nowrap",
         variants[variant],
         sizes[size],
         className
@@ -166,17 +166,17 @@ export function Badge({
     neutral:
       "bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)]",
     indigo:
-      "bg-indigo-500/15 text-indigo-400 border-indigo-500/30",
+      "bg-blue-500/12 text-blue-700 dark:text-blue-400 border-blue-500/25",
     emerald:
-      "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+      "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border-emerald-500/25",
     amber:
-      "bg-amber-500/15 text-amber-400 border-amber-500/30",
+      "bg-amber-500/12 text-amber-700 dark:text-amber-400 border-amber-500/25",
     orange:
-      "bg-orange-500/15 text-orange-400 border-orange-500/30",
+      "bg-orange-500/12 text-orange-700 dark:text-orange-400 border-orange-500/25",
     rose:
-      "bg-rose-500/15 text-rose-400 border-rose-500/30",
+      "bg-rose-500/12 text-rose-700 dark:text-rose-400 border-rose-500/25",
     sky:
-      "bg-sky-500/15 text-sky-400 border-sky-500/30",
+      "bg-sky-500/12 text-sky-700 dark:text-sky-400 border-sky-500/25",
   };
   return (
     <span
@@ -280,7 +280,7 @@ export function EmptyState({
   return (
     <Card className="border-dashed">
       <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--accent-text)]">
+        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]">
           {icon}
         </div>
         <h3 className="text-sm font-semibold text-[var(--text-primary)]">

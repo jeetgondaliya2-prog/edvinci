@@ -138,6 +138,35 @@ function normalizeCategory(raw: string | null): string | null {
   return "Other";
 }
 
+function normalizeIsoDate(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const s = v.trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  // Support YYYY/MM/DD
+  const slashYmd = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(s);
+  if (slashYmd) {
+    return `${slashYmd[1]}-${slashYmd[2].padStart(2, "0")}-${slashYmd[3].padStart(2, "0")}`;
+  }
+  // Support unambiguous DD.MM.YYYY or DD-MM-YYYY or DD/MM/YYYY when day > 12
+  const dmy = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(s);
+  if (dmy) {
+    const a = Number(dmy[1]);
+    const b = Number(dmy[2]);
+    if (a > 12 && b <= 12) {
+      return `${dmy[3]}-${String(b).padStart(2, "0")}-${String(a).padStart(2, "0")}`;
+    }
+    if (b > 12 && a <= 12) {
+      return `${dmy[3]}-${String(a).padStart(2, "0")}-${String(b).padStart(2, "0")}`;
+    }
+    // Dots almost universally signify DD.MM.YYYY (e.g. German/European receipts)
+    if (s.includes(".") && a <= 31 && b <= 12) {
+      return `${dmy[3]}-${String(b).padStart(2, "0")}-${String(a).padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+
 function toNullableNumber(v: unknown): number | null {
   if (v === null || v === undefined || v === "") return null;
   const num = typeof v === "number" ? v : Number(String(v).replace(/,/g, "").trim());
@@ -151,7 +180,14 @@ export function parseAndValidateExtractionJson(rawText: string): AiExtractionOut
     .replace(/```\s*$/i, "")
     .trim();
 
-  const rawParsed = JSON.parse(cleaned) as Record<string, unknown>;
+  const jsonStart = cleaned.indexOf("{");
+  const jsonEnd = cleaned.lastIndexOf("}");
+  const slice =
+    jsonStart >= 0 && jsonEnd > jsonStart
+      ? cleaned.slice(jsonStart, jsonEnd + 1)
+      : cleaned;
+
+  const rawParsed = JSON.parse(slice) as Record<string, unknown>;
 
   const rawLineItems = Array.isArray(rawParsed.line_items)
     ? rawParsed.line_items
@@ -177,10 +213,7 @@ export function parseAndValidateExtractionJson(rawText: string): AiExtractionOut
       typeof rawParsed.merchant_name === "string" && rawParsed.merchant_name.trim()
         ? rawParsed.merchant_name.trim()
         : null,
-    receipt_date:
-      typeof rawParsed.receipt_date === "string" && rawParsed.receipt_date.trim()
-        ? rawParsed.receipt_date.trim()
-        : null,
+    receipt_date: normalizeIsoDate(rawParsed.receipt_date),
     receipt_time:
       typeof rawParsed.receipt_time === "string" && rawParsed.receipt_time.trim()
         ? rawParsed.receipt_time.trim()

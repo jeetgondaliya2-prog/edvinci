@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import crypto from "node:crypto";
 import { db } from "@/lib/db";
 import {
@@ -13,7 +14,10 @@ import {
   validateReceiptRecord,
 } from "@/lib/validation/engine";
 import { evaluatePolicies } from "@/lib/policies/engine";
-import { buildEqualSplitShares } from "@/lib/splitting/engine";
+import {
+  buildEqualSplitShares,
+  validateCustomSplitShares,
+} from "@/lib/splitting/engine";
 import type {
   AiExtractionOutput,
   AppDatabaseState,
@@ -21,7 +25,11 @@ import type {
   Receipt,
   ReceiptLineItem,
 } from "@/lib/types";
-import { ReceiptUpdateInputSchema } from "@/lib/types";
+import {
+  ManualReceiptInputSchema,
+  ReceiptUpdateInputSchema,
+} from "@/lib/types";
+import { roundMoney } from "@/lib/utils";
 
 export const ALLOWED_MIME_TYPES = new Set([
   "image/jpeg",
@@ -619,7 +627,7 @@ export async function applyManualReceiptUpdate(
       }
     }
 
-    // If user verified the receipt, auto-mark non-critical/duplicate warnings? Only if explicitly requested
+    // If user verified the receipt, auto-mark reviewed soft/review warnings when requested
     if (patch.verification_status !== undefined) {
       recordChange(
         "verification_status",
@@ -629,10 +637,20 @@ export async function applyManualReceiptUpdate(
       );
       target.verification_status = patch.verification_status;
       if (patch.verification_status === "verified") {
-        // Resolve soft warnings upon explicit human verification sign-off if non-critical,
-        // and clear image quality warning after human review
+        const resolveReview = patch.resolve_review_warnings !== false;
         for (const w of target.warnings) {
-          if (w.code === "POOR_IMAGE_QUALITY" || w.code === "MISSING_TAX" || w.code.startsWith("AI_NOTE_")) {
+          if (
+            w.code === "POOR_IMAGE_QUALITY" ||
+            w.code === "MISSING_TAX" ||
+            w.code.startsWith("AI_NOTE_") ||
+            (resolveReview &&
+              (w.code === "TOTAL_MISMATCH" ||
+                w.code === "LINE_ITEM_MISMATCH" ||
+                w.code === "LINE_ITEM_QTY_PRICE_MISMATCH" ||
+                w.code === "FUTURE_DATE" ||
+                w.code === "STALE_DATE" ||
+                w.code === "FX_PENDING"))
+          ) {
             w.resolved = true;
             w.resolved_at = now;
             w.resolution_note = w.resolution_note || "Reviewed & verified by human";
@@ -740,6 +758,65 @@ export async function changeReportingCurrency(
       rec.verification_status = val.verification_status;
       rec.processing_status = val.processing_status;
       rec.updated_at = new Date().toISOString();
+
+      // Synchronize any attached expense split into the new reporting currency
+      const split = state.expense_splits.find((s) => s.receipt_id === rec.id);
+      if (split) {
+        const nextTotal = rec.converted_amount ?? rec.original_amount ?? split.total_amount;
+        const nextCurrency =
+          rec.converted_amount !== null
+            ? rec.reporting_currency
+            : rec.original_currency || targetCurrency;
+        if (split.split_mode === "equal") {
+          split.total_amount = nextTotal;
+          split.currency = nextCurrency;
+          split.shares = buildEqualSplitShares(
+            nextTotal,
+            nextCurrency,
+            split.shares.map((sh) => ({
+              member_id: sh.member_id,
+              member_name: sh.member_name,
+            })),
+            split.paid_by_member_id
+          );
+          // Preserve settlement flags
+          const settledSet = new Set(
+            split.shares.filter((sh) => sh.is_settled).map((sh) => sh.member_id)
+          );
+          split.shares.forEach((sh) => {
+            if (settledSet.has(sh.member_id)) sh.is_settled = true;
+          });
+        } else if (split.total_amount > 0 && split.shares.length > 0) {
+          const oldTotal = split.total_amount;
+          const scaled = split.shares.map((sh) => ({
+            member_id: sh.member_id,
+            member_name: sh.member_name,
+            amount: roundMoney(
+              new Decimal(sh.amount).div(oldTotal).times(nextTotal).toNumber(),
+              nextCurrency
+            ),
+            is_settled: sh.is_settled,
+          }));
+          const sumScaled = scaled.reduce(
+            (acc, s) => acc.plus(s.amount),
+            new Decimal(0)
+          );
+          const diff = new Decimal(nextTotal).minus(sumScaled);
+          scaled[0].amount = roundMoney(
+            new Decimal(scaled[0].amount).plus(diff).toNumber(),
+            nextCurrency
+          );
+          split.total_amount = nextTotal;
+          split.currency = nextCurrency;
+          split.shares = validateCustomSplitShares(
+            nextTotal,
+            nextCurrency,
+            scaled,
+            split.paid_by_member_id
+          );
+        }
+        split.updated_at = new Date().toISOString();
+      }
     }
 
     state.policy_violations = evaluatePolicies(state);
@@ -759,5 +836,249 @@ export async function changeReportingCurrency(
     }
 
     return state;
+  });
+}
+
+export async function createManualReceipt(
+  rawInput: unknown,
+  fetchImpl?: FetchLike
+): Promise<Receipt> {
+  const parsed = ManualReceiptInputSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid manual expense: ${parsed.error.issues
+        .map((i) => i.message)
+        .join("; ")}`
+    );
+  }
+  const input = parsed.data;
+  const state = await db.readState();
+  const reportingCurrency = state.settings.reporting_currency;
+  const now = new Date().toISOString();
+  const receiptId = crypto.randomUUID();
+  const syntheticHash = crypto
+    .createHash("sha256")
+    .update(
+      `manual:${receiptId}:${input.merchant_name}:${input.receipt_date}:${input.original_amount}:${input.original_currency}`
+    )
+    .digest("hex");
+
+  const fx = await convertReceiptAmount(
+    {
+      original_amount: input.original_amount,
+      original_currency: input.original_currency,
+      receipt_date: input.receipt_date,
+    },
+    reportingCurrency,
+    state.exchange_rates,
+    fetchImpl
+  );
+
+  const receipt: Receipt = {
+    id: receiptId,
+    user_id: null,
+    file_name: `${input.merchant_name.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40)}-${input.receipt_date}.manual`,
+    file_mime_type: "text/plain",
+    file_size: 0,
+    file_hash: syntheticHash,
+    file_path: "manual:none",
+    merchant_name: input.merchant_name,
+    merchant_address: input.merchant_address ?? null,
+    receipt_date: input.receipt_date,
+    receipt_time: null,
+    invoice_number: input.invoice_number ?? null,
+    payment_method: input.payment_method ?? null,
+    original_amount: input.original_amount,
+    original_currency: input.original_currency,
+    subtotal: input.subtotal ?? null,
+    tax_amount: input.tax_amount ?? null,
+    converted_amount: fx.converted_amount,
+    reporting_currency: fx.reporting_currency,
+    exchange_rate: fx.exchange_rate,
+    applied_rate_date: fx.applied_rate_date,
+    exchange_rate_source: fx.exchange_rate_source,
+    conversion_status: fx.conversion_status,
+    category: input.category,
+    detected_language: "English",
+    image_quality: "clear",
+    processing_status: input.verify_immediately ? "verified" : "extracted",
+    verification_status: input.verify_immediately ? "verified" : "unverified",
+    is_demo: false,
+    demo_label: null,
+    duplicate_status: "none",
+    duplicate_of_receipt_id: null,
+    duplicate_confidence: null,
+    extraction_confidence: computeTransparentConfidence({
+      merchant_name: input.merchant_name,
+      receipt_date: input.receipt_date,
+      original_amount: input.original_amount,
+      original_currency: input.original_currency,
+      subtotal: input.subtotal ?? null,
+      tax_amount: input.tax_amount ?? null,
+      category: input.category,
+      image_quality: "clear",
+      line_items: [],
+    }),
+    warnings: [],
+    notes: input.notes ?? "Entered manually via Expenses Ledger.",
+    error_message: null,
+    line_items: [],
+    created_at: now,
+    updated_at: now,
+  };
+
+  return db.mutateState((mutState) => {
+    if (fx.newCacheRecord) {
+      const exists = mutState.exchange_rates.some(
+        (er) =>
+          er.base_currency === fx.newCacheRecord!.base_currency &&
+          er.target_currency === fx.newCacheRecord!.target_currency &&
+          er.requested_date === fx.newCacheRecord!.requested_date
+      );
+      if (!exists) mutState.exchange_rates.push(fx.newCacheRecord);
+    }
+
+    const val = validateReceiptRecord(receipt, mutState.receipts);
+    receipt.warnings = val.warnings;
+    if (input.verify_immediately) {
+      for (const w of receipt.warnings) {
+        if (w.code === "MISSING_TAX") {
+          w.resolved = true;
+          w.resolved_at = now;
+          w.resolution_note = "Confirmed no tax on manual entry";
+        }
+      }
+    }
+    receipt.duplicate_status = val.duplicate.duplicate_status;
+    receipt.duplicate_of_receipt_id = val.duplicate.duplicate_of_receipt_id;
+    receipt.duplicate_confidence = val.duplicate.duplicate_confidence;
+    receipt.verification_status = val.verification_status;
+    receipt.processing_status = val.processing_status;
+
+    mutState.receipts.unshift(receipt);
+    mutState.policy_violations = evaluatePolicies(mutState);
+    mutState.audit_logs.unshift({
+      id: crypto.randomUUID(),
+      receipt_id: receipt.id,
+      actor: mutState.settings.user_name || "User",
+      action: "manual_receipt_created",
+      field_name: null,
+      old_value: null,
+      new_value: `${receipt.merchant_name} · ${receipt.original_amount} ${receipt.original_currency}`,
+      reason: "Manual expense entry",
+      created_at: now,
+    });
+
+    return receipt;
+  });
+}
+
+export async function bulkManageReceipts(
+  action: "verify" | "delete",
+  receiptIds: string[]
+): Promise<{ affected: number; skipped: number }> {
+  const idSet = new Set(receiptIds);
+  if (idSet.size === 0) return { affected: 0, skipped: 0 };
+
+  if (action === "delete") {
+    const snap = await db.readState();
+    const toDelete = snap.receipts.filter((r) => idSet.has(r.id));
+    for (const r of toDelete) {
+      await db.deleteUploadedFile(r.file_path);
+    }
+
+    return db.mutateState((state) => {
+      const before = state.receipts.length;
+      state.receipts = state.receipts.filter((r) => !idSet.has(r.id));
+      state.expense_splits = state.expense_splits.filter(
+        (s) => !idSet.has(s.receipt_id)
+      );
+      for (const rec of state.receipts) {
+        if (rec.duplicate_of_receipt_id && idSet.has(rec.duplicate_of_receipt_id)) {
+          rec.duplicate_of_receipt_id = null;
+          rec.duplicate_status = "none";
+          rec.duplicate_confidence = null;
+          const val = validateReceiptRecord(rec, state.receipts);
+          rec.warnings = val.warnings;
+          rec.duplicate_status = val.duplicate.duplicate_status;
+          rec.duplicate_of_receipt_id = val.duplicate.duplicate_of_receipt_id;
+          rec.duplicate_confidence = val.duplicate.duplicate_confidence;
+          rec.verification_status = val.verification_status;
+          rec.processing_status = val.processing_status;
+        }
+      }
+      state.policy_violations = evaluatePolicies(state);
+      const removed = before - state.receipts.length;
+      if (removed > 0) {
+        state.audit_logs.unshift({
+          id: crypto.randomUUID(),
+          receipt_id: null,
+          actor: state.settings.user_name || "User",
+          action: "bulk_delete",
+          field_name: null,
+          old_value: `${removed} receipt(s)`,
+          new_value: "deleted",
+          reason: "Bulk deleted from Receipt Inbox",
+          created_at: new Date().toISOString(),
+        });
+      }
+      return { affected: removed, skipped: idSet.size - removed };
+    });
+  }
+
+  // Bulk verify
+  return db.mutateState((state) => {
+    let affected = 0;
+    let skipped = 0;
+    const now = new Date().toISOString();
+
+    for (const rec of state.receipts) {
+      if (!idSet.has(rec.id)) continue;
+      const hasCriticalBlocker =
+        !rec.merchant_name ||
+        !rec.receipt_date ||
+        rec.original_amount === null ||
+        rec.duplicate_status === "exact_duplicate";
+
+      if (hasCriticalBlocker) {
+        skipped++;
+        continue;
+      }
+
+      for (const w of rec.warnings) {
+        if (w.severity !== "critical") {
+          w.resolved = true;
+          w.resolved_at = now;
+          w.resolution_note = w.resolution_note || "Bulk verified by reviewer";
+        }
+      }
+      rec.verification_status = "verified";
+      const val = validateReceiptRecord(rec, state.receipts);
+      rec.warnings = val.warnings;
+      rec.verification_status = val.verification_status;
+      rec.processing_status = val.processing_status;
+      rec.updated_at = now;
+      if (rec.verification_status === "verified") {
+        affected++;
+      } else {
+        skipped++;
+      }
+    }
+
+    if (affected > 0) {
+      state.audit_logs.unshift({
+        id: crypto.randomUUID(),
+        receipt_id: null,
+        actor: state.settings.user_name || "User",
+        action: "bulk_verify",
+        field_name: null,
+        old_value: "pending",
+        new_value: `${affected} verified`,
+        reason: "Bulk approved from Receipt Inbox",
+        created_at: now,
+      });
+    }
+
+    return { affected, skipped };
   });
 }

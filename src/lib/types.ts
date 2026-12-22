@@ -333,6 +333,7 @@ export const ReceiptUpdateInputSchema = z.object({
   verification_status: z
     .enum(["unverified", "needs_review", "verified", "flagged"])
     .optional(),
+  resolve_review_warnings: z.boolean().optional(),
   duplicate_status: z
     .enum(["none", "exact_duplicate", "likely_duplicate", "resolved_not_duplicate"])
     .optional(),
@@ -349,4 +350,26 @@ export const ReceiptUpdateInputSchema = z.object({
       })
     )
     .optional(),
+});
+
+export const ManualReceiptInputSchema = z.object({
+  merchant_name: z.string().trim().min(1, "Merchant name is required").max(200),
+  receipt_date: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD date format"),
+  original_amount: z.number().finite().positive("Amount must be greater than 0"),
+  original_currency: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{3}$/, "Use a 3-letter ISO currency code"),
+  category: z.string().trim().min(1).max(80).default("Other"),
+  tax_amount: z.number().finite().nonnegative().nullable().optional(),
+  subtotal: z.number().finite().nonnegative().nullable().optional(),
+  payment_method: z.string().trim().max(80).nullable().optional(),
+  invoice_number: z.string().trim().max(120).nullable().optional(),
+  merchant_address: z.string().trim().max(300).nullable().optional(),
+  notes: z.string().trim().max(2000).nullable().optional(),
+  verify_immediately: z.boolean().default(true),
 });

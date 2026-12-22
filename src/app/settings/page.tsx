@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Database,
   FlaskConical,
+  History,
   KeyRound,
   Save,
   Trash2,
@@ -264,6 +265,54 @@ export default function SettingsPage() {
           </Card>
         </div>
       </div>
+
+      {/* Workspace Audit Log */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <History className="h-4 w-4 text-[var(--text-secondary)]" />
+            <CardTitle>
+              Workspace Audit Trail ({data?.audit_logs.length ?? 0})
+            </CardTitle>
+          </div>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            Latest extractions, edits, verifications &amp; currency switches
+          </span>
+        </CardHeader>
+        <div className="max-h-72 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+          {(data?.audit_logs ?? []).length === 0 ? (
+            <p className="px-5 py-6 text-center text-xs text-[var(--text-muted)]">
+              No workspace activity logged yet.
+            </p>
+          ) : (
+            (data?.audit_logs ?? []).slice(0, 25).map((log) => (
+              <div
+                key={log.id}
+                className="flex flex-col gap-1 px-5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {log.actor}
+                  </span>{" "}
+                  <span className="text-[var(--text-secondary)]">
+                    {log.field_name
+                      ? `changed ${log.field_name}: ${log.old_value} → ${log.new_value}`
+                      : `${log.action}${log.new_value ? ` (${log.new_value})` : ""}`}
+                  </span>
+                  {log.reason ? (
+                    <span className="ml-2 text-[11px] text-[var(--text-muted)]">
+                      — {log.reason}
+                    </span>
+                  ) : null}
+                </div>
+                <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                  {log.created_at.slice(0, 19).replace("T", " ")}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      </Card>
     </div>
   );
 }

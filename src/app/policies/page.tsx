@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { Check, Plus, ShieldAlert, Trash2, X } from "lucide-react";
+import { Check, Pencil, Plus, ShieldAlert, Trash2, X } from "lucide-react";
 import { useWorkspace } from "@/components/workspace-provider";
 import {
   Badge,
@@ -31,6 +31,21 @@ export default function PoliciesPage() {
   const [currency, setCurrency] = useState("INR");
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editAmount, setEditAmount] = useState("");
+
+  const saveEditAmount = async (id: string) => {
+    const val = Number(editAmount);
+    if (!Number.isFinite(val) || val < 0) return;
+    await fetch(`/api/policies/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ max_amount: val }),
+    });
+    setEditingId(null);
+    await refreshWorkspace();
+    notify("Policy limit updated and re-evaluated.", "success");
+  };
 
   const createPolicy = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -254,7 +269,44 @@ export default function PoliciesPage() {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {editingId === p.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          type="number"
+                          min="0"
+                          className="h-8 w-24"
+                          value={editAmount}
+                          onChange={(e) => setEditAmount(e.target.value)}
+                        />
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => saveEditAmount(p.id)}
+                        >
+                          Save
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setEditingId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : p.policy_type !== "restricted_category" ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setEditingId(p.id);
+                          setEditAmount(String(p.max_amount));
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit Cap
+                      </Button>
+                    ) : null}
                     <Button
                       variant="secondary"
                       size="sm"
@@ -268,7 +320,7 @@ export default function PoliciesPage() {
                       onClick={() => deletePolicy(p.id)}
                       aria-label={`Delete ${p.name}`}
                     >
-                      <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                      <Trash2 className="h-3.5 w-3.5 text-rose-500" />
                     </Button>
                   </div>
                 </div>

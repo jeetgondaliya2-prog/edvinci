@@ -1,23 +1,21 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   ArrowUpRight,
+  CheckCircle2,
   Copy,
   FileCheck2,
   FileSpreadsheet,
   FlaskConical,
-  Lightbulb,
   Receipt as ReceiptIcon,
   RotateCcw,
   ShieldAlert,
-  Sparkles,
   TrendingDown,
   TrendingUp,
   UploadCloud,
-  Wallet,
 } from "lucide-react";
 import { useWorkspace } from "@/components/workspace-provider";
 import {
@@ -42,7 +40,10 @@ import {
 import { formatDateShort, formatMoney } from "@/lib/utils";
 
 export default function OverviewPage() {
-  const { data, loading, mutating, runDemoAction } = useWorkspace();
+  const { data, loading, mutating, runDemoAction, refreshWorkspace, notify } =
+    useWorkspace();
+  const [trendRange, setTrendRange] = useState<"all" | "3m">("all");
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
 
   if (loading || !data) {
     return (
@@ -51,11 +52,7 @@ export default function OverviewPage() {
           <Skeleton className="h-8 w-56" />
           <Skeleton className="h-9 w-64" />
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-          {Array.from({ length: 6 }).map((_, idx) => (
-            <Skeleton key={idx} className="h-24" />
-          ))}
-        </div>
+        <Skeleton className="h-32" />
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Skeleton className="h-72" />
           <Skeleton className="h-72" />
@@ -67,63 +64,45 @@ export default function OverviewPage() {
   const { analytics, receipts, policy_violations, settings } = data;
   const currency = analytics.reportingCurrency;
   const hasDemo = receipts.some((r) => r.is_demo);
+  const verifiedPct =
+    analytics.receiptCount > 0
+      ? Math.round((analytics.verifiedCount / analytics.receiptCount) * 100)
+      : 0;
 
-  const kpis = [
-    {
-      label: "Total Expenses",
-      value: formatMoney(analytics.totalExpenses, currency),
-      sub: `${formatMoney(analytics.totalTax, currency)} converted tax`,
-      icon: Wallet,
-      tone: "indigo" as const,
-    },
-    {
-      label: "Receipts Processed",
-      value: String(analytics.receiptCount),
-      sub: `${analytics.verifiedCount} human-verified`,
-      icon: FileCheck2,
-      tone: "sky" as const,
-    },
-    {
-      label: "Pending Verification",
-      value: String(analytics.pendingVerificationCount),
-      sub:
-        analytics.pendingVerificationCount > 0
-          ? "Needs review or approval"
-          : "All receipts verified",
-      icon: ShieldAlert,
-      tone: analytics.pendingVerificationCount > 0 ? ("amber" as const) : ("emerald" as const),
-    },
-    {
-      label: "Potential Duplicates",
-      value: String(analytics.duplicateCount),
-      sub:
-        analytics.duplicateCount > 0
-          ? "Exact hash or fuzzy matches"
-          : "No duplicates detected",
-      icon: Copy,
-      tone: analytics.duplicateCount > 0 ? ("rose" as const) : ("emerald" as const),
-    },
-    {
-      label: "Average Expense",
-      value: formatMoney(analytics.averageExpense, currency),
-      sub: `Across ${analytics.receiptCount} receipt(s)`,
-      icon: ReceiptIcon,
-      tone: "neutral" as const,
-    },
-    {
-      label: "Monthly Spending",
-      value: formatMoney(analytics.currentMonthSpend, currency),
-      sub:
-        analytics.monthOverMonthPct !== null
-          ? `${analytics.monthOverMonthPct > 0 ? "+" : ""}${analytics.monthOverMonthPct}% vs prior month`
-          : "Latest active month",
-      icon:
-        analytics.monthOverMonthPct !== null && analytics.monthOverMonthPct < 0
-          ? TrendingDown
-          : TrendingUp,
-      tone: "indigo" as const,
-    },
-  ];
+  const trendData =
+    trendRange === "3m"
+      ? analytics.monthlyTrend.slice(-3)
+      : analytics.monthlyTrend;
+
+  const quickVerify = async (receiptId: string) => {
+    setVerifyingId(receiptId);
+    try {
+      const res = await fetch(`/api/receipts/${receiptId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          verification_status: "verified",
+          resolve_review_warnings: true,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Verification failed.");
+      await refreshWorkspace();
+      notify(
+        json.receipt.verification_status === "verified"
+          ? "Receipt verified."
+          : "Critical fields still require review on the detail page.",
+        json.receipt.verification_status === "verified" ? "success" : "info"
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : "Quick verify failed.",
+        "error"
+      );
+    } finally {
+      setVerifyingId(null);
+    }
+  };
 
   const recentAlerts = [
     ...receipts
@@ -131,12 +110,19 @@ export default function OverviewPage() {
       .slice(0, 4)
       .map((r) => {
         const first = r.warnings.find((w) => !w.resolved)!;
+        const canQuickVerify =
+          r.merchant_name &&
+          r.receipt_date &&
+          r.original_amount !== null &&
+          r.duplicate_status !== "exact_duplicate";
         return {
           id: r.id,
+          receiptId: r.id,
           merchant: r.merchant_name || r.file_name,
           severity: first.severity,
           message: first.message,
           href: `/receipts/${r.id}`,
+          canQuickVerify: Boolean(canQuickVerify),
         };
       }),
     ...policy_violations
@@ -144,10 +130,12 @@ export default function OverviewPage() {
       .slice(0, 3)
       .map((v) => ({
         id: `v-${v.id}`,
+        receiptId: null,
         merchant: v.receipt_merchant,
         severity: "critical" as const,
         message: `${v.policy_name}: +${formatMoney(v.excess_amount, v.currency)} excess`,
         href: "/policies",
+        canQuickVerify: false,
       })),
   ];
 
@@ -163,16 +151,20 @@ export default function OverviewPage() {
             {hasDemo ? (
               <Badge tone="indigo">
                 <FlaskConical className="h-3 w-3" />
-                Includes Demo Fixtures
+                Demo Dataset Active
               </Badge>
             ) : null}
           </div>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            Real-time ledger metrics for {settings.company_name} in{" "}
+            {settings.company_name} · Reporting currency{" "}
             <span className="font-semibold text-[var(--text-primary)]">
               {currency}
-            </span>
-            . All totals derived strictly from stored receipts.
+            </span>{" "}
+            · Press{" "}
+            <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1 py-0.5 font-mono text-[10px]">
+              Ctrl+K
+            </kbd>{" "}
+            to search or jump anywhere
           </p>
         </div>
 
@@ -192,7 +184,7 @@ export default function OverviewPage() {
           <Link href="/reports">
             <Button variant="secondary" size="sm">
               <FileSpreadsheet className="h-3.5 w-3.5" />
-              Generate Report
+              Reports
             </Button>
           </Link>
           <Link href="/upload">
@@ -207,9 +199,9 @@ export default function OverviewPage() {
       {/* Onboarding Empty State */}
       {receipts.length === 0 ? (
         <EmptyState
-          icon={<Sparkles className="h-5 w-5" />}
+          icon={<ReceiptIcon className="h-5 w-5" />}
           title="Turn scattered receipts into a verified expense report"
-          description="Upload JPG, PNG, or PDF receipts for live Groq multimodal AI extraction and historical Frankfurter FX conversion, or load the 7 labeled demo fixtures (INR, USD, EUR, JPY, blurry, duplicate, and missing-tax receipts) to explore immediately."
+          description="Upload JPG, PNG, or PDF receipts for Groq multimodal extraction and historical Frankfurter FX conversion, add a manual entry in Expenses, or load the 7 labeled demo fixtures (INR, USD, EUR, JPY, blurry, duplicate, and missing-tax)."
           actions={
             <>
               <Link href="/upload">
@@ -225,145 +217,282 @@ export default function OverviewPage() {
                 onClick={() => runDemoAction("load")}
               >
                 <FlaskConical className="h-4 w-4" />
-                {mutating ? "Loading Demo Fixtures..." : "Load Demo Dataset (7 Receipts)"}
+                {mutating
+                  ? "Loading Demo Fixtures..."
+                  : "Load Demo Dataset (7 Receipts)"}
               </Button>
+              <Link href="/expenses">
+                <Button variant="outline" size="lg">
+                  Add Manual Expense
+                </Button>
+              </Link>
             </>
           }
         />
       ) : null}
 
-      {/* 6 KPI Cards */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        {kpis.map((kpi) => {
-          const Icon = kpi.icon;
-          return (
-            <Card key={kpi.label} className="p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                  {kpi.label}
+      {/* Executive Summary Strip */}
+      <Card className="overflow-hidden">
+        <div className="grid grid-cols-1 divide-y divide-[var(--border-subtle)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          {/* Primary Hero Ledger Metric */}
+          <div className="p-5 lg:col-span-4">
+            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+              <span>Net Tracked Expenses</span>
+              <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                {currency}
+              </span>
+            </div>
+            <div className="mt-2 text-2xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums">
+              {formatMoney(analytics.totalExpenses, currency)}
+            </div>
+            <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+              <span>
+                Converted tax: {formatMoney(analytics.totalTax, currency)}
+              </span>
+              {analytics.pendingFxCount > 0 ? (
+                <span className="text-amber-500">
+                  {analytics.pendingFxCount} FX pending
                 </span>
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--bg-elevated)] text-[var(--accent-text)]">
-                  <Icon className="h-3.5 w-3.5" />
+              ) : null}
+            </div>
+            <div className="mt-4 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[var(--text-secondary)]">
+                  Verification completeness
+                </span>
+                <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
+                  {analytics.verifiedCount}/{analytics.receiptCount} ({verifiedPct}%)
                 </span>
               </div>
-              <div className="mt-2.5 text-xl font-semibold tracking-tight text-[var(--text-primary)] tabular-nums">
-                {kpi.value}
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all"
+                  style={{ width: `${verifiedPct}%` }}
+                />
               </div>
-              <div className="mt-1 truncate text-[11px] text-[var(--text-muted)]">
-                {kpi.sub}
-              </div>
-            </Card>
-          );
-        })}
-      </div>
+            </div>
+          </div>
 
-      {/* Insights + Alerts Row */}
-      {receipts.length > 0 ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          {/* Intelligent Insights */}
-          <Card className="lg:col-span-2">
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <Lightbulb className="h-4 w-4 text-[var(--accent-text)]" />
-                <CardTitle>AI & Data-Grounded Spending Insights</CardTitle>
+          {/* Segmented KPI Grid */}
+          <div className="grid grid-cols-2 divide-x divide-y divide-[var(--border-subtle)] sm:grid-cols-3 lg:col-span-8 lg:grid-cols-5 lg:divide-y-0">
+            <div className="p-4 flex flex-col justify-between">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Receipts</span>
+                <FileCheck2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               </div>
-              <Badge tone="indigo">Calculated from Ledger</Badge>
-            </CardHeader>
-            <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {analytics.insights.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">
-                  Upload more receipts across dates to unlock automated insights.
-                </p>
-              ) : (
-                analytics.insights.map((ins) => (
-                  <Link
-                    key={ins.id}
-                    href={ins.href || "/analytics"}
-                    className="flex items-start justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 hover:border-[var(--border-strong)] transition-colors"
-                  >
-                    <div>
-                      <div className="text-xs font-semibold text-[var(--text-primary)]">
-                        {ins.title}
-                      </div>
-                      <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                        {ins.detail}
-                      </p>
-                    </div>
-                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                  </Link>
-                ))
-              )}
-            </CardContent>
-          </Card>
+              <div className="mt-3">
+                <div className="text-xl font-semibold tabular-nums">
+                  {analytics.receiptCount}
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                  {analytics.verifiedCount} verified
+                </div>
+              </div>
+            </div>
 
-          {/* Expense Alerts */}
-          <Card>
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 text-amber-400" />
-                <CardTitle>Expense Alerts</CardTitle>
+            <Link
+              href="/inbox?filter=pending"
+              className="p-4 flex flex-col justify-between hover:bg-[var(--bg-subtle)] transition-colors"
+            >
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Needs Review</span>
+                <ShieldAlert
+                  className={`h-3.5 w-3.5 ${
+                    analytics.pendingVerificationCount > 0
+                      ? "text-amber-500"
+                      : "text-emerald-500"
+                  }`}
+                />
               </div>
-              <Link
-                href="/inbox?filter=pending"
-                className="text-[11px] font-medium text-[var(--accent-text)] hover:underline"
-              >
-                Open Review Queue
-              </Link>
-            </CardHeader>
-            <CardContent className="space-y-2.5">
-              {recentAlerts.length === 0 ? (
-                <p className="py-4 text-center text-xs text-emerald-400">
-                  Zero unresolved alerts or policy violations.
-                </p>
-              ) : (
-                recentAlerts.slice(0, 5).map((a) => (
-                  <Link
-                    key={a.id}
-                    href={a.href}
-                    className="flex items-start justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 hover:border-[var(--border-strong)]"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-medium text-[var(--text-primary)]">
-                        {a.merchant}
-                      </div>
-                      <div className="truncate text-[11px] text-[var(--text-secondary)]">
-                        {a.message}
-                      </div>
-                    </div>
-                    <Badge
-                      tone={
-                        a.severity === "critical"
-                          ? "rose"
-                          : a.severity === "needs_review"
-                          ? "orange"
-                          : "amber"
-                      }
-                    >
-                      {a.severity === "critical" ? "Critical" : "Review"}
-                    </Badge>
-                  </Link>
-                ))
-              )}
-            </CardContent>
-          </Card>
+              <div className="mt-3">
+                <div className="text-xl font-semibold tabular-nums">
+                  {analytics.pendingVerificationCount}
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                  {analytics.pendingVerificationCount > 0
+                    ? "Open triage queue"
+                    : "Queue clear"}
+                </div>
+              </div>
+            </Link>
+
+            <Link
+              href="/inbox?filter=duplicates"
+              className="p-4 flex flex-col justify-between hover:bg-[var(--bg-subtle)] transition-colors"
+            >
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Duplicates</span>
+                <Copy
+                  className={`h-3.5 w-3.5 ${
+                    analytics.duplicateCount > 0
+                      ? "text-rose-500"
+                      : "text-emerald-500"
+                  }`}
+                />
+              </div>
+              <div className="mt-3">
+                <div className="text-xl font-semibold tabular-nums">
+                  {analytics.duplicateCount}
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                  Hash & fuzzy checks
+                </div>
+              </div>
+            </Link>
+
+            <div className="p-4 flex flex-col justify-between">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Avg Receipt</span>
+                <ReceiptIcon className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              </div>
+              <div className="mt-3">
+                <div className="text-lg font-semibold tabular-nums">
+                  {formatMoney(analytics.averageExpense, currency)}
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                  Per convertible item
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 flex flex-col justify-between col-span-2 sm:col-span-1">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Monthly Spend</span>
+                {analytics.monthOverMonthPct !== null &&
+                analytics.monthOverMonthPct < 0 ? (
+                  <TrendingDown className="h-3.5 w-3.5 text-emerald-500" />
+                ) : (
+                  <TrendingUp className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                )}
+              </div>
+              <div className="mt-3">
+                <div className="text-lg font-semibold tabular-nums">
+                  {formatMoney(analytics.currentMonthSpend, currency)}
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                  {analytics.monthOverMonthPct !== null
+                    ? `${analytics.monthOverMonthPct > 0 ? "+" : ""}${analytics.monthOverMonthPct}% vs prior`
+                    : "Latest month"}
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-      ) : null}
+      </Card>
 
-      {/* Primary Charts */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card>
+      {/* Primary Charts & Triage */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <Card className="lg:col-span-7">
           <CardHeader>
-            <CardTitle>Monthly Spending & Tax Trend</CardTitle>
-            <span className="text-[11px] text-[var(--text-muted)]">
-              Historical FX in {currency}
-            </span>
+            <div>
+              <CardTitle>Monthly Spending & Tax Trend</CardTitle>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Historical FX conversion in {currency}
+              </p>
+            </div>
+            <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 text-[11px]">
+              <button
+                onClick={() => setTrendRange("all")}
+                className={`rounded-md px-2 py-1 font-medium cursor-pointer ${
+                  trendRange === "all"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                    : "text-[var(--text-muted)]"
+                }`}
+              >
+                All
+              </button>
+              <button
+                onClick={() => setTrendRange("3m")}
+                className={`rounded-md px-2 py-1 font-medium cursor-pointer ${
+                  trendRange === "3m"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                    : "text-[var(--text-muted)]"
+                }`}
+              >
+                Last 3M
+              </button>
+            </div>
           </CardHeader>
           <CardContent>
-            <MonthlyTrendChart data={analytics.monthlyTrend} currency={currency} />
+            <MonthlyTrendChart data={trendData} currency={currency} />
           </CardContent>
         </Card>
 
-        <Card>
+        {/* Actionable Triage Queue */}
+        <Card className="lg:col-span-5">
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-500" />
+              <CardTitle>Action Queue ({recentAlerts.length})</CardTitle>
+            </div>
+            <Link
+              href="/inbox?filter=pending"
+              className="text-[11px] font-medium text-[var(--accent-text)] hover:underline"
+            >
+              Open Inbox
+            </Link>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {recentAlerts.length === 0 ? (
+              <div className="flex h-52 flex-col items-center justify-center text-center">
+                <CheckCircle2 className="mb-2 h-6 w-6 text-emerald-500" />
+                <p className="text-xs font-medium text-[var(--text-primary)]">
+                  All checks reconciled
+                </p>
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  No unresolved warnings or policy violations.
+                </p>
+              </div>
+            ) : (
+              recentAlerts.slice(0, 5).map((a) => (
+                <div
+                  key={a.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5"
+                >
+                  <Link href={a.href} className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          a.severity === "critical"
+                            ? "bg-rose-500"
+                            : "bg-amber-500"
+                        }`}
+                      />
+                      <span className="truncate text-xs font-medium text-[var(--text-primary)] hover:text-[var(--accent-text)]">
+                        {a.merchant}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate pl-3.5 text-[11px] text-[var(--text-secondary)]">
+                      {a.message}
+                    </div>
+                  </Link>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {a.canQuickVerify && a.receiptId ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={verifyingId === a.receiptId}
+                        onClick={() => quickVerify(a.receiptId!)}
+                      >
+                        Verify
+                      </Button>
+                    ) : null}
+                    <Link href={a.href}>
+                      <Button variant="ghost" size="sm">
+                        Inspect
+                      </Button>
+                    </Link>
+                  </div>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Category & Insights Row */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <Card className="lg:col-span-6">
           <CardHeader>
             <CardTitle>Spending by Category</CardTitle>
             <span className="text-[11px] text-[var(--text-muted)]">
@@ -377,13 +506,47 @@ export default function OverviewPage() {
             />
           </CardContent>
         </Card>
+
+        <Card className="lg:col-span-6">
+          <CardHeader>
+            <CardTitle>Ledger Observations</CardTitle>
+            <span className="text-[11px] text-[var(--text-muted)]">
+              Computed from stored receipts
+            </span>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {analytics.insights.length === 0 ? (
+              <p className="col-span-2 py-8 text-center text-xs text-[var(--text-muted)]">
+                Add receipts across categories or dates to surface automated spending patterns.
+              </p>
+            ) : (
+              analytics.insights.map((ins) => (
+                <Link
+                  key={ins.id}
+                  href={ins.href || "/analytics"}
+                  className="flex items-start justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 hover:border-[var(--border-strong)] transition-colors"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      {ins.title}
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                      {ins.detail}
+                    </p>
+                  </div>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                </Link>
+              ))
+            )}
+          </CardContent>
+        </Card>
       </div>
 
       {/* Secondary Charts: Weekly, Comparison, Currency Dist, Top Merchants */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-4">
         <Card>
           <CardHeader>
-            <CardTitle>Weekly Spending</CardTitle>
+            <CardTitle>Weekly Cadence</CardTitle>
           </CardHeader>
           <CardContent>
             <WeeklySpendChart data={analytics.weeklyTrend} currency={currency} />
@@ -392,7 +555,7 @@ export default function OverviewPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Month-over-Month Category Comparison</CardTitle>
+            <CardTitle>Period Category Comparison</CardTitle>
           </CardHeader>
           <CardContent>
             <MonthComparisonChart
@@ -404,7 +567,7 @@ export default function OverviewPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Currency Distribution</CardTitle>
+            <CardTitle>Currency Exposure</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             {analytics.currencyDistribution.length === 0 ? (
@@ -415,7 +578,9 @@ export default function OverviewPage() {
               analytics.currencyDistribution.map((c) => {
                 const share =
                   analytics.totalExpenses > 0
-                    ? Math.round((c.convertedTotal / analytics.totalExpenses) * 100)
+                    ? Math.round(
+                        (c.convertedTotal / analytics.totalExpenses) * 100
+                      )
                     : 0;
                 return (
                   <div key={c.currency} className="space-y-1">
@@ -447,7 +612,7 @@ export default function OverviewPage() {
           <CardHeader>
             <CardTitle>Top Merchants</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2.5">
+          <CardContent className="space-y-2">
             {analytics.topMerchants.length === 0 ? (
               <div className="flex h-44 items-center justify-center text-xs text-[var(--text-muted)]">
                 No merchant spend recorded yet.
@@ -486,7 +651,7 @@ export default function OverviewPage() {
                 href="/expenses"
                 className="text-xs font-medium text-[var(--accent-text)] hover:underline"
               >
-                View all expenses
+                Open full ledger
               </Link>
             </CardHeader>
             <div className="overflow-x-auto">
@@ -496,7 +661,9 @@ export default function OverviewPage() {
                     <th className="px-4 py-2.5 font-medium">Merchant</th>
                     <th className="px-4 py-2.5 font-medium">Date</th>
                     <th className="px-4 py-2.5 font-medium">Category</th>
-                    <th className="px-4 py-2.5 font-medium text-right">Original</th>
+                    <th className="px-4 py-2.5 font-medium text-right">
+                      Original
+                    </th>
                     <th className="px-4 py-2.5 font-medium text-right">
                       Converted ({currency})
                     </th>
@@ -557,12 +724,12 @@ export default function OverviewPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Recent Receipt Uploads</CardTitle>
+              <CardTitle>Recent Receipt Documents</CardTitle>
               <Link
                 href="/upload"
                 className="text-xs font-medium text-[var(--accent-text)] hover:underline"
               >
-                Upload more
+                Upload
               </Link>
             </CardHeader>
             <CardContent className="space-y-2.5">

@@ -18,14 +18,14 @@ import {
 import { formatMoney } from "@/lib/utils";
 
 const PALETTE = [
-  "#6366F1",
+  "#2563EB",
   "#0EA5E9",
   "#10B981",
-  "#F59E0B",
-  "#EC4899",
-  "#8B5CF6",
-  "#14B8A6",
+  "#D97706",
+  "#0D9488",
   "#64748B",
+  "#3B82F6",
+  "#475569",
 ];
 
 function ChartTooltip({
@@ -88,8 +88,8 @@ export function MonthlyTrendChart({
         <AreaChart data={data} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
           <defs>
             <linearGradient id="spendFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="5%" stopColor="#6366F1" stopOpacity={0.35} />
-              <stop offset="95%" stopColor="#6366F1" stopOpacity={0.02} />
+              <stop offset="5%" stopColor="#2563EB" stopOpacity={0.28} />
+              <stop offset="95%" stopColor="#2563EB" stopOpacity={0.01} />
             </linearGradient>
           </defs>
           <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
@@ -111,7 +111,7 @@ export function MonthlyTrendChart({
             type="monotone"
             dataKey="amount"
             name="Spending"
-            stroke="#6366F1"
+            stroke="#2563EB"
             strokeWidth={2}
             fill="url(#spendFill)"
           />
@@ -269,7 +269,7 @@ export function MonthComparisonChart({
           />
           <Tooltip content={<ChartTooltip currency={currency} />} />
           <Bar dataKey="previousMonth" name="Prior Month" fill="#475569" radius={[4, 4, 0, 0]} />
-          <Bar dataKey="currentMonth" name="Latest Month" fill="#6366F1" radius={[4, 4, 0, 0]} />
+          <Bar dataKey="currentMonth" name="Latest Month" fill="#2563EB" radius={[4, 4, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </div>

@@ -5,9 +5,12 @@ import path from "node:path";
 import { db } from "@/lib/db";
 import {
   applyManualReceiptUpdate,
+  bulkManageReceipts,
   changeReportingCurrency,
+  createManualReceipt,
   ingestAndProcessReceipt,
 } from "@/lib/receipts/pipeline";
+import { buildEqualSplitShares } from "@/lib/splitting/engine";
 import { executeCopilotTool } from "@/lib/ai/copilot-tools";
 import {
   buildReportSummary,
@@ -298,11 +301,57 @@ describe("Hackathon 6 Mandatory End-to-End Scenarios", () => {
     const pdf = generateExpensePdfBuffer(report);
     expect(pdf.slice(0, 5).toString("utf8")).toBe("%PDF-");
 
-    // Global reporting currency switch test
+    // Global reporting currency switch test + split synchronization
+    await db.mutateState((s) => {
+      const members = s.team_members.slice(0, 2);
+      const eurAmount = 13349.6;
+      s.expense_splits.push({
+        id: "split-eur-1",
+        receipt_id: rEur.id,
+        paid_by_member_id: members[0].id,
+        split_mode: "equal",
+        total_amount: eurAmount,
+        currency: "INR",
+        shares: buildEqualSplitShares(
+          eurAmount,
+          "INR",
+          members.map((m) => ({ member_id: m.id, member_name: m.name })),
+          members[0].id
+        ),
+        updated_at: new Date().toISOString(),
+      });
+    });
+
     const switched = await changeReportingCurrency("USD", mockFrankfurterFetch);
     expect(switched.settings.reporting_currency).toBe("USD");
     const eurNowUsd = switched.receipts.find((r) => r.id === rEur.id);
     expect(eurNowUsd?.converted_amount).toBe(158.36); // 148 * 1.07
+    const syncedSplit = switched.expense_splits.find((s) => s.receipt_id === rEur.id);
+    expect(syncedSplit?.currency).toBe("USD");
+    expect(syncedSplit?.total_amount).toBe(158.36);
+    expect(syncedSplit?.shares.reduce((acc, sh) => acc + sh.amount, 0)).toBe(158.36);
+
+    // Manual expense creation + bulk verify/delete
+    const manual = await createManualReceipt(
+      {
+        merchant_name: "Airport Metro Ticket",
+        receipt_date: "2026-11-18",
+        original_amount: 1000,
+        original_currency: "INR",
+        category: "Travel & Transport",
+        verify_immediately: false,
+      },
+      mockFrankfurterFetch
+    );
+    expect(manual.file_path).toBe("manual:none");
+    expect(manual.converted_amount).toBe(11.8); // 1000 * 0.0118 USD
+
+    const bulkVerifyRes = await bulkManageReceipts("verify", [manual.id, rBlur.id]);
+    expect(bulkVerifyRes.affected).toBe(1);
+    expect(bulkVerifyRes.skipped).toBe(1); // rBlur skipped due to missing amount
+
+    const bulkDeleteRes = await bulkManageReceipts("delete", [manual.id]);
+    expect(bulkDeleteRes.affected).toBe(1);
 
     spy.mockRestore();
   });

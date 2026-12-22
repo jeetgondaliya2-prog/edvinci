@@ -1,9 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import {
   Activity,
+  ArrowRightLeft,
   BarChart3,
   Globe,
   TrendingUp,
@@ -18,6 +19,8 @@ import {
   CardHeader,
   CardTitle,
   EmptyState,
+  Input,
+  Select,
 } from "@/components/ui/primitives";
 import {
   CategoryBreakdownChart,
@@ -25,15 +28,53 @@ import {
   MonthlyTrendChart,
   WeeklySpendChart,
 } from "@/components/charts/overview-charts";
+import { REPORTING_CURRENCIES } from "@/lib/types";
 import { formatMoney } from "@/lib/utils";
 
 export default function AnalyticsPage() {
-  const { data } = useWorkspace();
+  const { data, refreshWorkspace } = useWorkspace();
+  const [fxAmount, setFxAmount] = useState("100");
+  const [fxFrom, setFxFrom] = useState("USD");
+  const [fxTo, setFxTo] = useState("INR");
+  const [fxDate, setFxDate] = useState("2026-11-20");
+  const [fxLoading, setFxLoading] = useState(false);
+  const [fxResult, setFxResult] = useState<{
+    convertedAmount: number;
+    rate: number;
+    appliedDate: string;
+    source: string;
+    cached: boolean;
+  } | null>(null);
+  const [fxError, setFxError] = useState<string | null>(null);
 
   if (!data) return null;
 
   const { analytics, receipts, exchange_rates } = data;
   const currency = analytics.reportingCurrency;
+
+  const runFxLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFxLoading(true);
+    setFxError(null);
+    try {
+      const sp = new URLSearchParams({
+        amount: fxAmount || "1",
+        from: fxFrom,
+        to: fxTo,
+        date: fxDate,
+      });
+      const res = await fetch(`/api/fx/convert?${sp.toString()}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "FX lookup failed.");
+      setFxResult(json);
+      if (!json.cached) await refreshWorkspace();
+    } catch (err) {
+      setFxError(err instanceof Error ? err.message : "FX lookup failed.");
+      setFxResult(null);
+    } finally {
+      setFxLoading(false);
+    }
+  };
 
   // Deterministic outlier detection (> 2x average expense)
   const anomalies =
@@ -139,6 +180,79 @@ export default function AnalyticsPage() {
               </div>
             </Card>
           </div>
+
+          {/* Interactive Historical FX Converter */}
+          <Card>
+            <CardHeader>
+              <div className="flex items-center gap-2">
+                <ArrowRightLeft className="h-4 w-4 text-[var(--accent-text)]" />
+                <CardTitle>Historical Exchange Rate Lookup (Frankfurter API)</CardTitle>
+              </div>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                Queries actual historical central-bank rates &amp; caches results
+              </span>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <form
+                onSubmit={runFxLookup}
+                className="grid grid-cols-1 gap-2.5 sm:grid-cols-5"
+              >
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={fxAmount}
+                  onChange={(e) => setFxAmount(e.target.value)}
+                  placeholder="Amount"
+                />
+                <Select
+                  value={fxFrom}
+                  onChange={(e) => setFxFrom(e.target.value)}
+                >
+                  {REPORTING_CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      From: {c}
+                    </option>
+                  ))}
+                </Select>
+                <Select value={fxTo} onChange={(e) => setFxTo(e.target.value)}>
+                  {REPORTING_CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      To: {c}
+                    </option>
+                  ))}
+                </Select>
+                <Input
+                  type="date"
+                  value={fxDate}
+                  onChange={(e) => setFxDate(e.target.value)}
+                />
+                <Button type="submit" variant="primary" disabled={fxLoading}>
+                  {fxLoading ? "Converting..." : "Convert Historical"}
+                </Button>
+              </form>
+              {fxError ? (
+                <p className="text-xs text-rose-500">{fxError}</p>
+              ) : null}
+              {fxResult ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-xs">
+                  <span>
+                    <strong className="font-mono">
+                      {formatMoney(Number(fxAmount || 0), fxFrom)}
+                    </strong>{" "}
+                    on {fxDate} ={" "}
+                    <strong className="font-mono text-[var(--accent-text)]">
+                      {formatMoney(fxResult.convertedAmount, fxTo)}
+                    </strong>
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    Rate: {fxResult.rate.toFixed(6)} · Applied Date:{" "}
+                    {fxResult.appliedDate} · {fxResult.source}
+                  </span>
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <Card>

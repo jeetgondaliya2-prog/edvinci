@@ -136,4 +136,29 @@ describe("Groq Extraction JSON Schema, PDF Vision Conversion & Transparent Confi
     // PNG magic bytes 89 50 4E 47
     expect(converted.pagePngs[0].slice(0, 4).toString("hex")).toBe("89504e47");
   });
+
+  it("normalizes European DD.MM.YYYY dates and prose-wrapped JSON payloads", () => {
+    const raw = `Here is the extracted JSON:\n${JSON.stringify({
+      merchant_name: "Hotel Mitte Berlin",
+      receipt_date: "12.11.2026",
+      total_amount: 148,
+      currency: "EUR",
+      image_quality: "clear",
+      line_items: [],
+      warnings: [],
+      field_readability: {
+        merchant_name: "clear",
+        receipt_date: "clear",
+        total_amount: "clear",
+        currency: "clear",
+        tax_amount: "missing",
+        category: "clear",
+      },
+    })}\nDone.`;
+
+    const parsed = parseAndValidateExtractionJson(raw);
+    expect(parsed.receipt_date).toBe("2026-11-12");
+    expect(parsed.currency).toBe("EUR");
+    expect(parsed.total_amount).toBe(148);
+  });
 });

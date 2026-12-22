@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -18,7 +18,6 @@ import {
   Search,
   Settings,
   ShieldAlert,
-  Sparkles,
   Sun,
   UploadCloud,
   Users,
@@ -28,6 +27,7 @@ import { cn } from "@/lib/utils";
 import { REPORTING_CURRENCIES } from "@/lib/types";
 import { useWorkspace } from "@/components/workspace-provider";
 import { Badge, Select } from "@/components/ui/primitives";
+import { CommandPalette } from "@/components/command-palette";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
@@ -41,6 +41,33 @@ const NAV_ITEMS = [
   { href: "/team", label: "Team & Splitting", icon: Users },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
+
+function LedgerLogoMark() {
+  return (
+    <svg
+      width="30"
+      height="30"
+      viewBox="0 0 32 32"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect width="32" height="32" rx="8" fill="var(--accent)" />
+      <path
+        d="M10 8.5C10 7.94772 10.4477 7.5 11 7.5H21C21.5523 7.5 22 7.94772 22 8.5V23.8L19.5 22.1L17 23.8L14.5 22.1L12 23.8L10 22.4V8.5Z"
+        stroke="white"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M13 12H19M13 15.5H19M13 19H16.5"
+        stroke="white"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -57,6 +84,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const notifRef = useRef<HTMLDivElement | null>(null);
+
+  // Global Ctrl+K / Cmd+K shortcut + outside click close for notifications
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((o) => !o);
+      } else if (e.key === "Escape") {
+        setNotifOpen(false);
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onMouseDown);
+    };
+  }, []);
 
   const pendingCount = data?.analytics.pendingVerificationCount ?? 0;
   const duplicateCount = data?.analytics.duplicateCount ?? 0;
@@ -97,7 +149,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       });
     }
 
-    return items.slice(0, 10);
+    return items.slice(0, 12);
   }, [data]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -114,20 +166,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <Link
           href="/"
           onClick={() => setMobileOpen(false)}
-          className="mb-6 flex items-center gap-2.5 px-2.5"
+          className="mb-6 flex items-center gap-2.5 px-2"
         >
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-white shadow-sm">
-            <Sparkles className="h-4 w-4" />
-          </div>
+          <LedgerLogoMark />
           <div>
-            <div className="flex items-center gap-1.5 text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+            <div className="text-[14px] font-semibold tracking-tight text-[var(--text-primary)]">
               ReceiptIQ
-              <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-text)]">
-                AI
-              </span>
             </div>
-            <p className="text-[10px] text-[var(--text-muted)]">
-              Expense Intelligence
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Expense Ledger
             </p>
           </div>
         </Link>
@@ -153,7 +200,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 href={item.href}
                 onClick={() => setMobileOpen(false)}
                 className={cn(
-                  "flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-all",
+                  "flex items-center justify-between rounded-lg px-2.5 py-2 text-[12.5px] font-medium transition-colors",
                   active
                     ? "bg-[var(--accent-soft)] text-[var(--accent-text)]"
                     : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
@@ -168,8 +215,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     className={cn(
                       "rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
                       item.href === "/policies" && openViolations > 0
-                        ? "bg-rose-500/20 text-rose-400"
-                        : "bg-amber-500/20 text-amber-400"
+                        ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                        : "bg-amber-500/15 text-amber-700 dark:text-amber-400"
                     )}
                   >
                     {badgeCount}
@@ -214,7 +261,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {duplicateCount > 0 ? (
             <Link
               href="/inbox?filter=duplicates"
-              className="mt-2 flex items-center gap-1.5 rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-400 hover:bg-rose-500/20"
+              className="mt-2 flex items-center gap-1.5 rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-600 dark:text-rose-400 hover:bg-rose-500/20"
             >
               <AlertTriangle className="h-3 w-3 shrink-0" />
               <span>{duplicateCount} duplicate alert(s)</span>
@@ -255,8 +302,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/85 px-4 backdrop-blur-md lg:px-6">
-          <div className="flex flex-1 items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/90 px-4 backdrop-blur-md lg:px-6">
+          <div className="flex flex-1 items-center gap-2.5">
             <button
               onClick={() => setMobileOpen(true)}
               className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] lg:hidden"
@@ -275,8 +322,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search merchants, invoices, categories..."
-                className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-8 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-8 pr-14 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
               />
+              <button
+                type="button"
+                onClick={() => setCmdOpen(true)}
+                className="absolute right-1.5 top-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                title="Open command palette (Ctrl+K)"
+              >
+                ⌘K
+              </button>
             </form>
           </div>
 
@@ -302,7 +357,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             {/* Notifications */}
-            <div className="relative">
+            <div ref={notifRef} className="relative">
               <button
                 onClick={() => setNotifOpen((o) => !o)}
                 className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
@@ -310,7 +365,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 <Bell className="h-3.5 w-3.5" />
                 {notificationItems.length > 0 ? (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
                     {notificationItems.length}
                   </span>
                 ) : null}
@@ -391,7 +446,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <div className="text-[11px] font-medium text-[var(--text-primary)]">
                   {data?.settings.user_name || "Workspace"}
                 </div>
-                <div className="text-[9px] text-[var(--text-muted)]">
+                <div className="text-[10px] text-[var(--text-muted)]">
                   {data?.settings.company_name || "ReceiptIQ"}
                 </div>
               </div>
@@ -404,6 +459,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       </div>
+
+      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
     </div>
   );
 }

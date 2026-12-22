@@ -181,7 +181,9 @@ export const supabaseStore = {
     const settings: WorkspaceSettings = usersRes.data
       ? {
           company_name: String(usersRes.data.company_name ?? "ReceiptIQ Workspace"),
-          report_title_prefix: "Expense Intelligence Report",
+          report_title_prefix: String(
+            usersRes.data.report_title_prefix ?? "Expense Intelligence Report"
+          ),
           reporting_currency: String(usersRes.data.default_reporting_currency ?? "INR").trim(),
           user_name: String(usersRes.data.full_name ?? "Finance Admin"),
           user_email: String(usersRes.data.email ?? WORKSPACE_USER_EMAIL),
@@ -209,18 +211,59 @@ export const supabaseStore = {
       fetched_at: String(r.fetched_at),
     }));
 
-    const policies: ExpensePolicy[] = (policiesRes.data ?? []).map((p) => ({
-      id: String(p.id),
-      name: String(p.name),
-      description: p.description ? String(p.description) : null,
-      policy_type: p.policy_type as ExpensePolicy["policy_type"],
-      category: p.category ? String(p.category) : null,
-      max_amount: Number(p.max_amount),
-      currency: String(p.currency).trim(),
-      is_active: Boolean(p.is_active),
-      created_at: String(p.created_at),
-      updated_at: String(p.updated_at),
-    }));
+    const nowIso = new Date().toISOString();
+    const policies: ExpensePolicy[] =
+      (policiesRes.data ?? []).length > 0
+        ? (policiesRes.data ?? []).map((p) => ({
+            id: String(p.id),
+            name: String(p.name),
+            description: p.description ? String(p.description) : null,
+            policy_type: p.policy_type as ExpensePolicy["policy_type"],
+            category: p.category ? String(p.category) : null,
+            max_amount: Number(p.max_amount),
+            currency: String(p.currency).trim(),
+            is_active: Boolean(p.is_active),
+            created_at: String(p.created_at),
+            updated_at: String(p.updated_at),
+          }))
+        : [
+            {
+              id: "00000000-0000-4000-8000-000000000101",
+              name: "Meals & Dining Cap",
+              description: "Maximum per-receipt meal expense limit before policy escalation.",
+              policy_type: "category_limit",
+              category: "Meals & Dining",
+              max_amount: 1500,
+              currency: "INR",
+              is_active: true,
+              created_at: nowIso,
+              updated_at: nowIso,
+            },
+            {
+              id: "00000000-0000-4000-8000-000000000102",
+              name: "Accommodation Cap",
+              description: "Maximum per-receipt hotel stay limit.",
+              policy_type: "category_limit",
+              category: "Accommodation",
+              max_amount: 12000,
+              currency: "INR",
+              is_active: true,
+              created_at: nowIso,
+              updated_at: nowIso,
+            },
+            {
+              id: "00000000-0000-4000-8000-000000000103",
+              name: "Travel & Transport Cap",
+              description: "Maximum single travel booking before manager approval.",
+              policy_type: "category_limit",
+              category: "Travel & Transport",
+              max_amount: 25000,
+              currency: "INR",
+              is_active: true,
+              created_at: nowIso,
+              updated_at: nowIso,
+            },
+          ];
 
     const policy_violations: PolicyViolation[] = (violationsRes.data ?? []).map((v) => ({
       id: String(v.id),
@@ -237,15 +280,46 @@ export const supabaseStore = {
       created_at: String(v.created_at),
     }));
 
-    const team_members: TeamMember[] = (membersRes.data ?? []).map((m) => ({
-      id: String(m.id),
-      name: String(m.name),
-      email: String(m.email),
-      role: String(m.role),
-      department: String(m.department),
-      avatar_color: String(m.avatar_color),
-      created_at: String(m.created_at),
-    }));
+    const team_members: TeamMember[] =
+      (membersRes.data ?? []).length > 0
+        ? (membersRes.data ?? []).map((m) => ({
+            id: String(m.id),
+            name: String(m.name),
+            email: String(m.email),
+            role: String(m.role),
+            department: String(m.department),
+            avatar_color: String(m.avatar_color),
+            created_at: String(m.created_at),
+          }))
+        : [
+            {
+              id: "00000000-0000-4000-8000-000000000201",
+              name: "Aarav Mehta",
+              email: "aarav@receiptiq.dev",
+              role: "Engineering Lead",
+              department: "Product",
+              avatar_color: "#2563EB",
+              created_at: nowIso,
+            },
+            {
+              id: "00000000-0000-4000-8000-000000000202",
+              name: "Maya Lin",
+              email: "maya@receiptiq.dev",
+              role: "Operations",
+              department: "Finance",
+              avatar_color: "#0EA5E9",
+              created_at: nowIso,
+            },
+            {
+              id: "00000000-0000-4000-8000-000000000203",
+              name: "Elena Rostova",
+              email: "elena@receiptiq.dev",
+              role: "Design Lead",
+              department: "Design",
+              avatar_color: "#10B981",
+              created_at: nowIso,
+            },
+          ];
 
     const expense_splits: ExpenseSplit[] = (splitsRes.data ?? []).map((s) => ({
       id: String(s.id),
@@ -286,15 +360,17 @@ export const supabaseStore = {
     const supabase = getSupabaseClient();
 
     // Sync workspace settings in users row
-    await supabase.from("users").upsert(
+    const { error: userErr } = await supabase.from("users").upsert(
       {
         email: WORKSPACE_USER_EMAIL,
         full_name: next.settings.user_name,
         company_name: next.settings.company_name,
+        report_title_prefix: next.settings.report_title_prefix,
         default_reporting_currency: next.settings.reporting_currency,
       },
       { onConflict: "email" }
     );
+    if (userErr) throw new Error(`Supabase user sync error: ${userErr.message}`);
 
     // Receipts diff
     const nextReceiptIds = new Set(next.receipts.map((r) => r.id));
@@ -302,7 +378,11 @@ export const supabaseStore = {
       .filter((r) => !nextReceiptIds.has(r.id))
       .map((r) => r.id);
     if (removedReceiptIds.length > 0) {
-      await supabase.from("receipts").delete().in("id", removedReceiptIds);
+      const { error: delErr } = await supabase
+        .from("receipts")
+        .delete()
+        .in("id", removedReceiptIds);
+      if (delErr) throw new Error(`Supabase receipt delete error: ${delErr.message}`);
     }
 
     if (next.receipts.length > 0) {
@@ -352,28 +432,39 @@ export const supabaseStore = {
         .upsert(receiptRows, { onConflict: "id" });
       if (error) throw new Error(`Supabase receipt sync error: ${error.message}`);
 
-      // Sync line items for changed receipts
+      // Sync line items ONLY for receipts whose line items changed or were added
+      const prevLineMap = new Map(
+        prev.receipts.map((r) => [r.id, JSON.stringify(r.line_items)])
+      );
       for (const r of next.receipts) {
-        await supabase.from("receipt_line_items").delete().eq("receipt_id", r.id);
+        if (prevLineMap.get(r.id) === JSON.stringify(r.line_items)) continue;
+        const { error: delLiErr } = await supabase
+          .from("receipt_line_items")
+          .delete()
+          .eq("receipt_id", r.id);
+        if (delLiErr) throw new Error(`Supabase line items delete error: ${delLiErr.message}`);
         if (r.line_items.length > 0) {
-          await supabase.from("receipt_line_items").insert(
-            r.line_items.map((li, idx) => ({
-              id: li.id,
-              receipt_id: r.id,
-              description: li.description,
-              quantity: li.quantity,
-              unit_price: li.unit_price,
-              total_price: li.total_price,
-              sort_order: idx,
-            }))
-          );
+          const { error: insLiErr } = await supabase
+            .from("receipt_line_items")
+            .insert(
+              r.line_items.map((li, idx) => ({
+                id: li.id,
+                receipt_id: r.id,
+                description: li.description,
+                quantity: li.quantity,
+                unit_price: li.unit_price,
+                total_price: li.total_price,
+                sort_order: idx,
+              }))
+            );
+          if (insLiErr) throw new Error(`Supabase line items insert error: ${insLiErr.message}`);
         }
       }
     }
 
     // Exchange rates upsert
     if (next.exchange_rates.length > 0) {
-      await supabase.from("exchange_rates").upsert(
+      const { error: fxErr } = await supabase.from("exchange_rates").upsert(
         next.exchange_rates.map((er) => ({
           id: er.id,
           base_currency: er.base_currency,
@@ -386,6 +477,7 @@ export const supabaseStore = {
         })),
         { onConflict: "base_currency,target_currency,requested_date" }
       );
+      if (fxErr) throw new Error(`Supabase FX cache sync error: ${fxErr.message}`);
     }
 
     // Policies diff
@@ -394,16 +486,30 @@ export const supabaseStore = {
       .filter((p) => !nextPolicyIds.has(p.id))
       .map((p) => p.id);
     if (removedPolicyIds.length > 0) {
-      await supabase.from("expense_policies").delete().in("id", removedPolicyIds);
+      const { error: delPolErr } = await supabase
+        .from("expense_policies")
+        .delete()
+        .in("id", removedPolicyIds);
+      if (delPolErr) throw new Error(`Supabase policy delete error: ${delPolErr.message}`);
     }
     if (next.policies.length > 0) {
-      await supabase.from("expense_policies").upsert(next.policies, { onConflict: "id" });
+      const { error: polErr } = await supabase
+        .from("expense_policies")
+        .upsert(next.policies, { onConflict: "id" });
+      if (polErr) throw new Error(`Supabase policy sync error: ${polErr.message}`);
     }
 
     // Policy violations replace
-    await supabase.from("policy_violations").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+    const { error: delViolErr } = await supabase
+      .from("policy_violations")
+      .delete()
+      .neq("id", "00000000-0000-0000-0000-000000000000");
+    if (delViolErr) throw new Error(`Supabase violations clear error: ${delViolErr.message}`);
     if (next.policy_violations.length > 0) {
-      await supabase.from("policy_violations").insert(next.policy_violations);
+      const { error: insViolErr } = await supabase
+        .from("policy_violations")
+        .insert(next.policy_violations);
+      if (insViolErr) throw new Error(`Supabase violations insert error: ${insViolErr.message}`);
     }
 
     // Team members diff
@@ -412,10 +518,17 @@ export const supabaseStore = {
       .filter((m) => !nextMemberIds.has(m.id))
       .map((m) => m.id);
     if (removedMemberIds.length > 0) {
-      await supabase.from("team_members").delete().in("id", removedMemberIds);
+      const { error: delMemErr } = await supabase
+        .from("team_members")
+        .delete()
+        .in("id", removedMemberIds);
+      if (delMemErr) throw new Error(`Supabase member delete error: ${delMemErr.message}`);
     }
     if (next.team_members.length > 0) {
-      await supabase.from("team_members").upsert(next.team_members, { onConflict: "id" });
+      const { error: memErr } = await supabase
+        .from("team_members")
+        .upsert(next.team_members, { onConflict: "id" });
+      if (memErr) throw new Error(`Supabase member sync error: ${memErr.message}`);
     }
 
     // Expense splits
@@ -424,17 +537,25 @@ export const supabaseStore = {
       .filter((s) => !nextSplitIds.has(s.id))
       .map((s) => s.id);
     if (removedSplitIds.length > 0) {
-      await supabase.from("expense_splits").delete().in("id", removedSplitIds);
+      const { error: delSpErr } = await supabase
+        .from("expense_splits")
+        .delete()
+        .in("id", removedSplitIds);
+      if (delSpErr) throw new Error(`Supabase split delete error: ${delSpErr.message}`);
     }
     if (next.expense_splits.length > 0) {
-      await supabase.from("expense_splits").upsert(next.expense_splits, { onConflict: "id" });
+      const { error: spErr } = await supabase
+        .from("expense_splits")
+        .upsert(next.expense_splits, { onConflict: "id" });
+      if (spErr) throw new Error(`Supabase split sync error: ${spErr.message}`);
     }
 
     // Audit logs append new entries
     const prevLogIds = new Set(prev.audit_logs.map((l) => l.id));
     const newLogs = next.audit_logs.filter((l) => !prevLogIds.has(l.id));
     if (newLogs.length > 0) {
-      await supabase.from("audit_logs").insert(newLogs);
+      const { error: logErr } = await supabase.from("audit_logs").insert(newLogs);
+      if (logErr) throw new Error(`Supabase audit log insert error: ${logErr.message}`);
     }
   },
 

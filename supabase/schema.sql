@@ -11,6 +11,7 @@ create table if not exists public.users (
   email text unique not null,
   full_name text not null,
   company_name text not null default 'ReceiptIQ Workspace',
+  report_title_prefix text not null default 'Expense Intelligence Report',
   default_reporting_currency char(3) not null default 'INR',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()

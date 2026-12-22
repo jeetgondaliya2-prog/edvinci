@@ -12,6 +12,12 @@ export async function GET(
     if (!receipt) {
       return NextResponse.json({ error: "Receipt not found." }, { status: 404 });
     }
+    if (receipt.file_path === "manual:none") {
+      return NextResponse.json(
+        { error: "Manual expense entry has no uploaded receipt scan." },
+        { status: 404 }
+      );
+    }
     const buffer = await db.readUploadedFile(receipt.file_path);
     if (!buffer) {
       return NextResponse.json(

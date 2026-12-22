@@ -353,7 +353,19 @@ export default function ReportsPage() {
                           <a
                             href={`/api/reports/export?format=pdf&category=${encodeURIComponent(
                               c.category
-                            )}`}
+                            )}${
+                              startDate ? `&startDate=${encodeURIComponent(startDate)}` : ""
+                            }${endDate ? `&endDate=${encodeURIComponent(endDate)}` : ""}${
+                              currency !== "ALL"
+                                ? `&currency=${encodeURIComponent(currency)}`
+                                : ""
+                            }${
+                              verificationStatus !== "ALL"
+                                ? `&verificationStatus=${encodeURIComponent(
+                                    verificationStatus
+                                  )}`
+                                : ""
+                            }`}
                             className="text-[11px] text-[var(--accent-text)] hover:underline"
                           >
                             PDF

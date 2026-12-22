@@ -180,8 +180,11 @@ export async function runCopilotQuery(
     };
   }
 
-  const model =
+  const primaryModel =
     process.env.GROQ_COPILOT_MODEL?.trim() || "llama-3.3-70b-versatile";
+  const fallbackModel =
+    process.env.GROQ_MODEL?.trim() || "meta-llama/llama-4-scout-17b-16e-instruct";
+  let activeModel = primaryModel;
   const groq = new Groq({ apiKey });
 
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -208,13 +211,29 @@ STRICT RULES:
   const referenceMap = new Map<string, ReceiptReference>();
 
   for (let turn = 0; turn < 6; turn++) {
-    const completion = await groq.chat.completions.create({
-      model,
-      messages,
-      tools: COPILOT_TOOLS,
-      tool_choice: "auto",
-      temperature: 0.1,
-    });
+    let completion;
+    try {
+      completion = await groq.chat.completions.create({
+        model: activeModel,
+        messages,
+        tools: COPILOT_TOOLS,
+        tool_choice: "auto",
+        temperature: 0.1,
+      });
+    } catch (err) {
+      if (activeModel !== fallbackModel) {
+        activeModel = fallbackModel;
+        completion = await groq.chat.completions.create({
+          model: activeModel,
+          messages,
+          tools: COPILOT_TOOLS,
+          tool_choice: "auto",
+          temperature: 0.1,
+        });
+      } else {
+        throw err;
+      }
+    }
 
     const choice = completion.choices[0]?.message;
     if (!choice) break;
@@ -261,7 +280,7 @@ STRICT RULES:
       answer,
       toolsUsed: Array.from(new Set(toolsUsed)),
       references: Array.from(referenceMap.values()),
-      model,
+      model: activeModel,
     };
   }
 
@@ -271,6 +290,6 @@ STRICT RULES:
       "I reached the maximum tool-lookup steps while gathering receipt data. Please narrow your question slightly.",
     toolsUsed: Array.from(new Set(toolsUsed)),
     references: Array.from(referenceMap.values()),
-    model,
+    model: activeModel,
   };
 }
